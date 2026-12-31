@@ -1,9 +1,9 @@
 "use client"
 
-import { Calendar, Loader2, MapPin, MessageCircle, Users } from "lucide-react"
+import { Calendar, Loader2, MapPin } from "lucide-react"
 import { format, parseISO } from "date-fns"
 import { ptBR } from "date-fns/locale"
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
+import { TeamModal } from "@/components/on-demand-modals"
 import { Button } from "@/components/ui/button"
 import { useMyScales } from "@/features/my-scales/useMyScales"
 import type { Scale } from "@/types/my-scales"
@@ -12,14 +12,22 @@ export default function MyScalesPage() {
   const {
     scales,
     loading,
+    isLoadingError,
+    refetch,
     modalVisible,
     setModalVisible,
     selectedScale,
-    teamMembers,
-    loadingTeam,
     handleOpenScaleDetails,
-    handleOpenWhatsApp,
   } = useMyScales()
+
+  if (isLoadingError) {
+    return (
+      <div className="grid justify-items-center gap-3 py-12">
+        <p>Não foi possível carregar sua agenda.</p>
+        <Button onClick={() => refetch()}>Tentar novamente</Button>
+      </div>
+    )
+  }
 
   if (loading) {
     return (
@@ -62,61 +70,7 @@ export default function MyScalesPage() {
         )}
       </div>
 
-      <Dialog open={modalVisible} onOpenChange={setModalVisible}>
-        <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-md">
-          <div>
-            <DialogTitle>Equipe Escalada</DialogTitle>
-            {selectedScale && (
-              <p className="mt-1 text-sm font-medium capitalize text-muted-foreground">
-                {format(parseISO(selectedScale.schedule_date), "EEEE, dd 'de' MMMM", { locale: ptBR })}
-              </p>
-            )}
-          </div>
-
-          <div className="flex flex-col gap-2">
-            {loadingTeam ? (
-              <div className="flex flex-col items-center py-10 gap-2">
-                <Loader2 className="size-8 animate-spin text-primary" />
-                <p className="text-muted-foreground">Buscando equipe...</p>
-              </div>
-            ) : teamMembers.length > 0 ? (
-              teamMembers.map((member) => (
-                <div
-                  key={member.id}
-                  className="flex items-center justify-between rounded-2xl border border-border bg-muted/40 p-4"
-                >
-                  <div className="flex-1">
-                    <p className="mb-1 text-[11px] font-bold uppercase tracking-widest text-primary">
-                      {member.function_name}
-                    </p>
-                    <p className="text-base font-semibold">{member.member_name}</p>
-                  </div>
-
-                  {member.member_phone ? (
-                    <button
-                      onClick={() => handleOpenWhatsApp(member.member_phone, member.member_name)}
-                      className="rounded-full bg-success/10 p-3"
-                    >
-                      <MessageCircle className="size-5 text-success" />
-                    </button>
-                  ) : (
-                    <span className="px-2 text-xs italic text-muted-foreground">S/ Número</span>
-                  )}
-                </div>
-              ))
-            ) : (
-              <div className="flex flex-col items-center py-10 text-center">
-                <Users className="size-10 text-muted-foreground" />
-                <p className="mt-4 text-muted-foreground">Ninguém mais escalado.</p>
-              </div>
-            )}
-          </div>
-
-          <Button variant="secondary" onClick={() => setModalVisible(false)}>
-            Fechar
-          </Button>
-        </DialogContent>
-      </Dialog>
+      <TeamModal visible={modalVisible} scale={selectedScale} onClose={() => setModalVisible(false)} />
     </div>
   )
 }

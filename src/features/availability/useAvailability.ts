@@ -1,6 +1,7 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useContext, useMemo, useRef, useState } from "react"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   addMonths,
   eachDayOfInterval,
@@ -14,9 +15,15 @@ import {
   subMonths,
 } from "date-fns"
 import { createClient } from "@/lib/supabase/client"
+import { TabUser } from "@/components/nav/tab-queries"
 import { getTargetMonthDate } from "@/utils/getTargetMonthDate"
 import type { AvailabilityException, AvailabilityRoutine, ExpandedCalendarItem } from "@/types/availability"
 import type { ServiceDay } from "@/types/schedule"
+import { availabilityExceptionsQuery, availabilityRoutineQuery, serviceDaysQuery } from "./queries"
+
+const emptyServiceDays: ServiceDay[] = []
+const emptyRoutine: AvailabilityRoutine[] = []
+const emptyExceptions: AvailabilityException[] = []
 
 export const fullDayNames = [
   "Domingo",
@@ -30,156 +37,108 @@ export const fullDayNames = [
 
 export function useAvailability() {
   const supabase = createClient()
+  const client = useQueryClient()
+  const userId = useContext(TabUser)
   const minDate = getTargetMonthDate()
 
   const [currentMonth, setCurrentMonth] = useState(minDate)
-  const [serviceDays, setServiceDays] = useState<ServiceDay[]>([])
-  const [availability, setAvailability] = useState<AvailabilityRoutine[]>([])
-  const [monthExceptions, setMonthExceptions] = useState<AvailabilityException[]>([])
-
-  const [expandedCalendar, setExpandedCalendar] = useState<ExpandedCalendarItem[]>([])
-  const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState<{ [key: string]: boolean }>({})
+  // Serialize writes: routine changes can delete exceptions for several months.
+  const writeInFlight = useRef(false)
+  const isSaving = Object.values(saving).some(Boolean)
+  const routineOptions = availabilityRoutineQuery(userId)
+  const exceptionsOptions = availabilityExceptionsQuery(userId, currentMonth)
+  const services = useQuery(serviceDaysQuery)
+  const routine = useQuery({ ...routineOptions, enabled: !!userId && !isSaving })
+  const exceptions = useQuery({ ...exceptionsOptions, enabled: !!userId && !isSaving })
+  const serviceDays = services.data ?? emptyServiceDays
+  const availability = routine.data ?? emptyRoutine
+  const monthExceptions = exceptions.data ?? emptyExceptions
+  const loading = services.isPending || routine.isPending || exceptions.isPending
+  const error = services.isError || routine.isError || exceptions.isError
 
-  const loadData = useCallback(async () => {
-    try {
-      const { data: serviceData } = await supabase
-        .from("service_days")
-        .select("*")
-        .order("day_of_week", { ascending: true })
+  const refetch = () => Promise.all([services.refetch(), routine.refetch(), exceptions.refetch()])
 
-      if (serviceData) setServiceDays(serviceData)
-
-      const {
-        data: { user },
-      } = await supabase.auth.getUser()
-      if (!user) return
-
-      const { data: routineData } = await supabase
-        .from("availability_routine")
-        .select("*")
-        .eq("user_id", user.id)
-
-      if (routineData) setAvailability(routineData)
-    } finally {
-      setLoading(false)
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
-
-  const loadMonthExceptions = useCallback(async () => {
-    const {
-      data: { user },
-    } = await supabase.auth.getUser()
-    if (!user) return
-
+  const expandedCalendar = useMemo(() => {
+    if (!serviceDays.length) return []
     const start = startOfMonth(currentMonth)
     const end = endOfMonth(currentMonth)
+    const daysInterval = eachDayOfInterval({ start, end })
+    const calendarItems: ExpandedCalendarItem[] = []
 
-    const { data } = await supabase
-      .from("availability_exceptions")
-      .select("*")
-      .eq("user_id", user.id)
-      .gte("specific_date", start.toISOString())
-      .lte("specific_date", end.toISOString())
+    daysInterval.forEach((date) => {
+      const dayOfWeek = getDay(date)
+      const daysServices = serviceDays.filter((s) => s.day_of_week === dayOfWeek)
 
-    if (data) setMonthExceptions(data as AvailabilityException[])
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentMonth])
+      daysServices.forEach((service) => {
+        const routine = availability.find((r) => r.service_day_id === service.id)
+        const isRoutineAvailable = routine ? routine.is_available !== false : true
 
-  useEffect(() => {
-    loadData()
-  }, [loadData])
+        const dateStr = format(date, "yyyy-MM-dd")
+        const exception = monthExceptions.find(
+          (e) =>
+            e.specific_date === dateStr && (e.service_day_id === service.id || e.service_day_id === null),
+        )
 
-  useEffect(() => {
-    if (serviceDays.length > 0) {
-      loadMonthExceptions()
-    }
-  }, [currentMonth, serviceDays, loadMonthExceptions])
+        const finalStatus = exception ? exception.is_available !== false : isRoutineAvailable
 
-  useEffect(() => {
-    if (serviceDays.length > 0) {
-      const start = startOfMonth(currentMonth)
-      const end = endOfMonth(currentMonth)
-      const daysInterval = eachDayOfInterval({ start, end })
-      const calendarItems: ExpandedCalendarItem[] = []
-
-      daysInterval.forEach((date) => {
-        const dayOfWeek = getDay(date)
-        const daysServices = serviceDays.filter((s) => s.day_of_week === dayOfWeek)
-
-        daysServices.forEach((service) => {
-          const routine = availability.find((r) => r.service_day_id === service.id)
-          const isRoutineAvailable = routine ? routine.is_available !== false : true
-
-          const dateStr = format(date, "yyyy-MM-dd")
-          const exception = monthExceptions.find(
-            (e) =>
-              e.specific_date === dateStr &&
-              (e.service_day_id === service.id || e.service_day_id === null)
-          )
-
-          const finalStatus = exception ? exception.is_available !== false : isRoutineAvailable
-
-          calendarItems.push({
-            date,
-            dateStr,
-            service,
-            isAvailable: finalStatus,
-            isException: !!exception,
-            key: `${dateStr}-${service.id}`,
-          })
+        calendarItems.push({
+          date,
+          dateStr,
+          service,
+          isAvailable: finalStatus,
+          isException: !!exception,
+          key: `${dateStr}-${service.id}`,
         })
       })
+    })
 
-      setExpandedCalendar(calendarItems)
-    }
+    return calendarItems
   }, [availability, monthExceptions, currentMonth, serviceDays])
 
   const handleToggleRoutine = async (serviceDayId: string, value: boolean) => {
-    setSaving((prev) => ({ ...prev, [serviceDayId]: true }))
-
+    if (!userId || writeInFlight.current || loading || error) return
     const targetService = serviceDays.find((sd) => sd.id === serviceDayId)
-    if (!targetService) {
-      setSaving((prev) => ({ ...prev, [serviceDayId]: false }))
-      return
-    }
-
+    if (!targetService) return
+    writeInFlight.current = true
+    setSaving({ [serviceDayId]: true })
     const targetDayOfWeek = targetService.day_of_week
-
-    setAvailability((prev) => {
-      const filtered = prev.filter((a) => a.service_day_id !== serviceDayId)
-      return [...filtered, { user_id: "temp", service_day_id: serviceDayId, is_available: value }]
-    })
-
-    setMonthExceptions((prev) =>
-      prev.filter((e) => {
-        const exceptionDate = parse(e.specific_date, "yyyy-MM-dd", new Date())
-        return getDay(exceptionDate) !== targetDayOfWeek
-      })
-    )
+    const todayStr = format(new Date(), "yyyy-MM-dd")
+    let previousRoutine: AvailabilityRoutine[] | undefined
+    let previousExceptions: [readonly unknown[], AvailabilityException[] | undefined][] = []
 
     try {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser()
-      if (!user) return
+      await client.cancelQueries({ queryKey: ["availability", userId] })
+      previousRoutine = client.getQueryData(routineOptions.queryKey)
+      previousExceptions = client.getQueriesData<AvailabilityException[]>({
+        queryKey: ["availability", userId, "exceptions"],
+      })
+      client.setQueryData(routineOptions.queryKey, (prev = []) => [
+        ...prev.filter((entry) => entry.service_day_id !== serviceDayId),
+        { user_id: userId, service_day_id: serviceDayId, is_available: value },
+      ])
+      client.setQueriesData<AvailabilityException[]>(
+        { queryKey: ["availability", userId, "exceptions"] },
+        (prev) => prev?.filter((entry) =>
+          entry.specific_date < todayStr ||
+          getDay(parse(entry.specific_date, "yyyy-MM-dd", new Date())) !== targetDayOfWeek
+        ),
+      )
 
-      const { error: routineError } = await supabase
+      await supabase
         .from("availability_routine")
         .upsert(
-          { user_id: user.id, service_day_id: serviceDayId, is_available: value },
+          { user_id: userId, service_day_id: serviceDayId, is_available: value },
           { onConflict: "user_id,service_day_id" }
         )
+        .throwOnError()
 
-      if (routineError) throw routineError
-
-      const todayStr = format(new Date(), "yyyy-MM-dd")
       const { data: futureExceptions } = await supabase
         .from("availability_exceptions")
         .select("specific_date")
-        .eq("user_id", user.id)
+        .eq("user_id", userId)
         .gte("specific_date", todayStr)
+        .throwOnError()
 
       if (futureExceptions && futureExceptions.length > 0) {
         const datesToDelete = futureExceptions
@@ -193,60 +152,73 @@ export function useAvailability() {
           await supabase
             .from("availability_exceptions")
             .delete()
-            .eq("user_id", user.id)
+            .eq("user_id", userId)
             .in("specific_date", datesToDelete)
+            .throwOnError()
         }
       }
     } catch {
+      if (previousRoutine) client.setQueryData(routineOptions.queryKey, previousRoutine)
+      for (const [key, data] of previousExceptions) client.setQueryData(key, data)
       window.alert("Não foi possível sincronizar a rotina.")
-      await loadData()
     } finally {
-      await loadMonthExceptions()
-      setSaving((prev) => ({ ...prev, [serviceDayId]: false }))
+      // The routine write may have succeeded even when exception cleanup failed.
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ["availability", userId] }),
+        client.invalidateQueries({ queryKey: ["roster-availability"] }),
+      ])
+      writeInFlight.current = false
+      setSaving({})
     }
   }
 
   const handleToggleException = async (item: ExpandedCalendarItem, newValue: boolean) => {
+    if (!userId || writeInFlight.current || loading || error) return
+    writeInFlight.current = true
     const itemKey = item.key
-    setSaving((prev) => ({ ...prev, [itemKey]: true }))
+    setSaving({ [itemKey]: true })
+    // Capture the item's month, never the month visible when the write finishes.
+    const options = availabilityExceptionsQuery(userId, item.date)
+    let previous: AvailabilityException[] | undefined
 
     try {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser()
-      if (!user) return
-
+      await client.cancelQueries({ queryKey: options.queryKey })
+      previous = client.getQueryData(options.queryKey)
       const optimisticException: AvailabilityException = {
-        user_id: user.id,
+        user_id: userId,
         specific_date: item.dateStr,
         service_day_id: item.service.id,
         is_available: newValue,
       }
 
-      setMonthExceptions((prev) => {
+      client.setQueryData(options.queryKey, (prev = []) => {
         const filtered = prev.filter(
           (e) => !(e.specific_date === item.dateStr && e.service_day_id === item.service.id)
         )
         return [...filtered, optimisticException]
       })
 
-      const { error } = await supabase
+      await supabase
         .from("availability_exceptions")
         .upsert(optimisticException, {
           onConflict: "user_id,specific_date,service_day_id",
         })
-
-      if (error) throw error
+        .throwOnError()
     } catch {
+      if (previous) client.setQueryData(options.queryKey, previous)
       window.alert("Não foi possível salvar.")
-      loadMonthExceptions()
     } finally {
-      setSaving((prev) => ({ ...prev, [itemKey]: false }))
+      await Promise.all([
+        client.invalidateQueries({ queryKey: options.queryKey }),
+        client.invalidateQueries({ queryKey: ["roster-availability"] }),
+      ])
+      writeInFlight.current = false
+      setSaving({})
     }
   }
 
-  const handlePrevMonth = () => setCurrentMonth(subMonths(currentMonth, 1))
-  const handleNextMonth = () => setCurrentMonth(addMonths(currentMonth, 1))
+  const handlePrevMonth = () => setCurrentMonth((month) => subMonths(month, 1))
+  const handleNextMonth = () => setCurrentMonth((month) => addMonths(month, 1))
 
   return {
     currentMonth,
@@ -254,7 +226,10 @@ export function useAvailability() {
     availability,
     expandedCalendar,
     loading,
+    error,
+    refetch,
     saving,
+    isSaving,
     isAtMinDate: isSameDay(startOfMonth(currentMonth), minDate),
     dayOfMonth: getDate(new Date()),
     handlePrevMonth,

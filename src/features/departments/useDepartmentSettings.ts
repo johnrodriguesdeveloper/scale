@@ -1,15 +1,29 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useState } from "react"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { functionsQuery, invalidateAssignments } from "./queries"
 import { createClient } from "@/lib/supabase/client"
-import type { DepartmentFunction } from "@/types/department"
+import { createFunction, deleteFunction } from "./functionActions"
 import type { DepartmentMemberSetting } from "@/types/department-settings"
 
-export function useDepartmentSettings(departmentId: string | undefined) {
+export function useDepartmentSettings(departmentId: string) {
   const supabase = createClient()
+  const client = useQueryClient()
 
-  const [functions, setFunctions] = useState<DepartmentFunction[]>([])
-  const [members, setMembers] = useState<DepartmentMemberSetting[]>([])
+  const { data: functions = [] } = useQuery(functionsQuery(departmentId))
+  const { data: members = [], refetch: loadMembers } = useQuery({
+    queryKey: ["department", departmentId, "settings-members"],
+    gcTime: 0,
+    queryFn: async () => {
+      const { data } = await supabase
+        .from("department_members")
+        .select("id, user_id, profiles!inner(id, full_name, email), member_functions(function_id, department_functions(id, name))")
+        .eq("department_id", departmentId)
+        .throwOnError()
+      return data as DepartmentMemberSetting[]
+    },
+  })
   const [newFunctionName, setNewFunctionName] = useState("")
   const [loading, setLoading] = useState(false)
 
@@ -21,57 +35,14 @@ export function useDepartmentSettings(departmentId: string | undefined) {
     loading: false,
   })
 
-  const loadFunctions = useCallback(async () => {
-    if (!departmentId) return
-    const { data } = await supabase
-      .from("department_functions")
-      .select("id, name")
-      .eq("department_id", departmentId)
-      .order("name")
-
-    if (data) setFunctions(data)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [departmentId])
-
-  const loadMembers = useCallback(async () => {
-    if (!departmentId) return
-    const { data } = await supabase
-      .from("department_members")
-      .select(
-        "id, user_id, profiles!inner(id, full_name, email), member_functions(function_id, department_functions(id, name))"
-      )
-      .eq("department_id", departmentId)
-
-    if (data) {
-      const formattedMembers = data.map((m) => ({
-        id: m.id,
-        user_id: m.user_id,
-        profiles: m.profiles,
-        member_functions: m.member_functions || [],
-      }))
-      setMembers(formattedMembers as unknown as DepartmentMemberSetting[])
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [departmentId])
-
-  useEffect(() => {
-    loadFunctions()
-    loadMembers()
-  }, [loadFunctions, loadMembers])
-
   const addFunction = async () => {
     if (!newFunctionName.trim() || !departmentId) return
 
     setLoading(true)
     try {
-      const { data, error } = await supabase
-        .from("department_functions")
-        .insert({ department_id: departmentId, name: newFunctionName.trim() })
-        .select()
-        .single()
-
-      if (error) throw error
-      setFunctions((prev) => [...prev, data])
+      const { data, error } = await createFunction(departmentId, newFunctionName)
+      if (!data) throw new Error(error)
+      await client.invalidateQueries({ queryKey: ["department", departmentId, "functions"] })
       setNewFunctionName("")
     } catch (error) {
       window.alert(error instanceof Error ? error.message : "Erro ao adicionar função")
@@ -83,7 +54,7 @@ export function useDepartmentSettings(departmentId: string | undefined) {
   const requestDeleteFunction = (functionId: string, functionName: string) => {
     setConfirmConfig({
       title: "Remover Função",
-      message: `Tem certeza que deseja remover a função "${functionName}"? Isso não afetará as escalas já criadas.`,
+      message: `Excluir a função "${functionName}"? Esta ação não pode ser desfeita.`,
       targetId: functionId,
       loading: false,
     })
@@ -91,16 +62,17 @@ export function useDepartmentSettings(departmentId: string | undefined) {
   }
 
   const executeDeleteFunction = async () => {
+    if (!departmentId) return
     setConfirmConfig((prev) => ({ ...prev, loading: true }))
     try {
-      const { error } = await supabase
-        .from("department_functions")
-        .delete()
-        .eq("id", confirmConfig.targetId)
-
-      if (error) throw error
-      setFunctions((prev) => prev.filter((f) => f.id !== confirmConfig.targetId))
-      await loadMembers()
+      const { error } = await deleteFunction(departmentId, confirmConfig.targetId)
+      if (error) throw new Error(error)
+      await Promise.all([
+        loadMembers(),
+        client.invalidateQueries({ queryKey: ["department", departmentId, "functions"] }),
+        client.invalidateQueries({ queryKey: ["department", departmentId, "members"] }),
+        invalidateAssignments(client),
+      ])
       setConfirmModalVisible(false)
     } catch (error) {
       window.alert(error instanceof Error ? error.message : "Erro ao remover função")
@@ -120,13 +92,14 @@ export function useDepartmentSettings(departmentId: string | undefined) {
           .delete()
           .eq("member_id", memberId)
           .eq("function_id", functionId)
-        if (!error) await loadMembers()
+        if (error) throw error
       } else {
         const { error } = await supabase
           .from("member_functions")
           .insert({ member_id: memberId, function_id: functionId })
-        if (!error) await loadMembers()
+        if (error) throw error
       }
+      await Promise.all([loadMembers(), client.invalidateQueries({ queryKey: ["department", departmentId, "members"] })])
     } catch (err) {
       console.error(err)
     }

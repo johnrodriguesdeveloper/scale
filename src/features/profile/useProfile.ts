@@ -1,14 +1,18 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useContext, useEffect, useState } from "react"
+import { TabUser } from "@/components/nav/tab-queries"
 import { useRouter } from "next/navigation"
+import { useQueryClient } from "@tanstack/react-query"
 import { createClient } from "@/lib/supabase/client"
 import type { FeedbackModalProps } from "@/types/ui"
 import type { UserProfile } from "@/types/profile"
 
 export function useProfile() {
   const router = useRouter()
+  const client = useQueryClient()
   const supabase = createClient()
+  const userId = useContext(TabUser)
 
   const [profile, setProfile] = useState<UserProfile | null>(null)
   const [loading, setLoading] = useState(true)
@@ -26,26 +30,16 @@ export function useProfile() {
   })
 
   useEffect(() => {
-    fetchProfile()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
-
-  const fetchProfile = async () => {
-    try {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser()
-      if (!user) return
-
-      const { data, error } = await supabase
-        .from("profiles")
-        .select("full_name, avatar_url, phone, birth_date")
-        .eq("user_id", user.id)
-        .single()
-
-      if (error) throw error
-
-      if (data) {
+    const controller = new AbortController()
+    supabase.from("profiles")
+      .select("full_name, avatar_url, phone, birth_date")
+      .eq("user_id", userId)
+      .abortSignal(controller.signal)
+      .single()
+      .then(({ data }) => {
+        if (controller.signal.aborted) return
+        setLoading(false)
+        if (!data) return
         setProfile(data)
         setEditingName(data.full_name || "")
         setEditingPhone(data.phone || "")
@@ -54,11 +48,9 @@ export function useProfile() {
           const [year, month, day] = data.birth_date.split("-")
           setEditingBirthDate(`${day}/${month}/${year}`)
         }
-      }
-    } finally {
-      setLoading(false)
-    }
-  }
+      })
+    return () => controller.abort()
+  }, [supabase, userId])
 
   const handleDateChange = (text: string) => {
     let cleaned = text.replace(/\D/g, "")
@@ -112,7 +104,10 @@ export function useProfile() {
         .eq("user_id", user.id)
 
       if (error) throw error
-
+      await client.invalidateQueries({
+        predicate: ({ queryKey: [scope, detail, list] }) =>
+          (scope === "department" && list === "members") || (scope === "my-scales" && detail === "team"),
+      })
       showModal("success", "Sucesso!", "Seus dados foram atualizados com sucesso.")
     } catch (error) {
       showModal(

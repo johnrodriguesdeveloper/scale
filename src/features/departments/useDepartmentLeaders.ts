@@ -1,18 +1,36 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useContext, useState } from "react"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { accessQuery, TabUser } from "@/components/nav/tab-queries"
 import { createClient } from "@/lib/supabase/client"
-import type { DepartmentLeader, LeaderSearchResult } from "@/types/department-leaders"
+import type { DepartmentLeader } from "@/types/department-leaders"
+import { useProfileSearch } from "./useProfileSearch"
 
-export function useDepartmentLeaders(departmentId: string | undefined) {
+export function useDepartmentLeaders(departmentId: string) {
   const supabase = createClient()
-
-  const [leaders, setLeaders] = useState<DepartmentLeader[]>([])
-  const [searchResults, setSearchResults] = useState<LeaderSearchResult[]>([])
-  const [searchText, setSearchText] = useState("")
-  const [loading, setLoading] = useState(true)
-  const [searching, setSearching] = useState(false)
-  const [currentOrgId, setCurrentOrgId] = useState<string | null>(null)
+  const client = useQueryClient()
+  const userId = useContext(TabUser)
+  const access = useQuery(accessQuery(userId))
+  const search = useProfileSearch(departmentId, "leader", true, access.data?.organization_id)
+  const { data: leaders = [], isFetching: loading, refetch: fetchLeaders } = useQuery({
+    queryKey: ["department", departmentId, "leaders"],
+    gcTime: 0,
+    queryFn: async () => {
+      const { data } = await supabase
+        .from("department_leaders")
+        .select("id, user_id, profiles:user_id(id, full_name, email, avatar_url)")
+        .eq("department_id", departmentId)
+        .order("created_at", { ascending: false })
+        .throwOnError()
+      return data as DepartmentLeader[]
+    },
+  })
+  const refreshLeadership = () => Promise.all([
+    fetchLeaders(),
+    client.invalidateQueries({ queryKey: ["department", departmentId, "details"] }),
+    client.invalidateQueries({ queryKey: ["departments"] }),
+  ])
 
   const [confirmModalVisible, setConfirmModalVisible] = useState(false)
   const [confirmConfig, setConfirmConfig] = useState({
@@ -21,76 +39,6 @@ export function useDepartmentLeaders(departmentId: string | undefined) {
     targetId: "",
     loading: false,
   })
-
-  const fetchOrganizationId = useCallback(async () => {
-    const {
-      data: { user },
-    } = await supabase.auth.getUser()
-    if (!user) return
-
-    const { data: profile } = await supabase
-      .from("profiles")
-      .select("organization_id")
-      .eq("user_id", user.id)
-      .single()
-
-    if (profile?.organization_id) {
-      setCurrentOrgId(profile.organization_id)
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
-
-  const fetchLeaders = useCallback(async () => {
-    if (!departmentId) return
-    try {
-      setLoading(true)
-      const { data, error } = await supabase
-        .from("department_leaders")
-        .select("id, user_id, profiles:user_id(id, full_name, email, avatar_url)")
-        .eq("department_id", departmentId)
-        .order("created_at", { ascending: false })
-
-      if (error) throw error
-      if (data) setLeaders(data as unknown as DepartmentLeader[])
-    } finally {
-      setLoading(false)
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [departmentId])
-
-  useEffect(() => {
-    fetchOrganizationId()
-    fetchLeaders()
-  }, [fetchOrganizationId, fetchLeaders])
-
-  const searchUsers = async (text: string) => {
-    setSearchText(text)
-
-    if (text.length < 3 || !currentOrgId) {
-      setSearchResults([])
-      return
-    }
-
-    try {
-      setSearching(true)
-      const { data, error } = await supabase
-        .from("profiles")
-        .select("id, full_name, email, avatar_url")
-        .eq("organization_id", currentOrgId)
-        .ilike("full_name", `%${text}%`)
-        .neq("org_role", "master")
-        .limit(10)
-
-      if (error) throw error
-
-      const leaderUserIds = leaders.map((leader) => leader.user_id)
-      const availableUsers = (data || []).filter((u) => !leaderUserIds.includes(u.id))
-
-      setSearchResults(availableUsers as unknown as LeaderSearchResult[])
-    } finally {
-      setSearching(false)
-    }
-  }
 
   const handleAddLeader = async (userId: string) => {
     if (!departmentId) return
@@ -109,9 +57,8 @@ export function useDepartmentLeaders(departmentId: string | undefined) {
         return
       }
 
-      setSearchText("")
-      setSearchResults([])
-      await fetchLeaders()
+      search.setText("")
+      await refreshLeadership()
     } catch (error) {
       window.alert(error instanceof Error ? error.message : "Não foi possível adicionar o líder.")
     }
@@ -136,7 +83,7 @@ export function useDepartmentLeaders(departmentId: string | undefined) {
         .eq("id", confirmConfig.targetId)
 
       if (error) throw error
-      await fetchLeaders()
+      await refreshLeadership()
       setConfirmModalVisible(false)
     } catch {
       window.alert("Não foi possível remover o líder.")
@@ -148,14 +95,11 @@ export function useDepartmentLeaders(departmentId: string | undefined) {
 
   return {
     leaders,
-    searchResults,
-    searchText,
+    search,
     loading,
-    searching,
     confirmModalVisible,
     setConfirmModalVisible,
     confirmConfig,
-    searchUsers,
     handleAddLeader,
     requestRemoveLeader,
     executeRemoveLeader,

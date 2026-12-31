@@ -1,12 +1,39 @@
 "use client"
 
-import Link from "next/link"
-import { usePathname } from "next/navigation"
+import { MemberLink as Link } from "./member-link"
+import { useContext, useEffect } from "react"
+import { usePathname, useRouter } from "next/navigation"
+import { useQueryClient } from "@tanstack/react-query"
+import { preloadWhenIdle } from "@/lib/preload"
+import { TabUser, departmentsQuery, scalesQuery } from "./tab-queries"
 import { navItems } from "./nav-items"
 import { cn } from "@/lib/utils"
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
+  const router = useRouter()
+  const userId = useContext(TabUser)
+  const client = useQueryClient()
+
+  useEffect(() => {
+    if (pathname !== "/") return
+    return preloadWhenIdle(
+      async () => {
+        router.prefetch("/my-scales")
+        await client.prefetchQuery(scalesQuery(userId))
+      },
+      async () => {
+        router.prefetch("/departments")
+        await client.prefetchQuery(departmentsQuery(userId))
+      },
+      async () => {
+        router.prefetch("/availability")
+        const { prefetchAvailability } = await import("@/features/availability/queries")
+        await prefetchAvailability(client, userId)
+      },
+      async () => router.prefetch("/settings")
+    )
+  }, [client, pathname, router, userId])
 
   return (
     <div className="min-h-full md:flex">

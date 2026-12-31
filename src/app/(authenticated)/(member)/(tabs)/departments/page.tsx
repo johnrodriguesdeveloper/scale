@@ -1,13 +1,14 @@
 "use client"
 
 import { useState } from "react"
-import Link from "next/link"
+import { MemberLink as Link } from "@/components/nav/member-link"
 import { Loader2, Plus, Trash, Users } from "lucide-react"
 import { useDepartments } from "@/features/departments/useDepartments"
-import { ConfirmModal } from "@/components/ConfirmModal"
+import { ConfirmModal } from "@/components/on-demand-modals"
+import { Button } from "@/components/ui/button"
 
 export default function DepartmentsPage() {
-  const { departments, loading, isAdmin, isMaster, isLeader, deleteDepartment } = useDepartments()
+  const { departments, loading, isLoadingError, refetch, isAdmin, isMaster, isLeader, setSelected, deleteDepartment } = useDepartments()
 
   const [confirmModalVisible, setConfirmModalVisible] = useState(false)
   const [confirmConfig, setConfirmConfig] = useState({
@@ -56,7 +57,12 @@ export default function DepartmentsPage() {
       </div>
 
       <div className="py-4">
-        {loading ? (
+        {isLoadingError ? (
+          <div className="grid justify-items-center gap-3 py-12">
+            <p>Não foi possível carregar os departamentos.</p>
+            <Button onClick={() => refetch()}>Tentar novamente</Button>
+          </div>
+        ) : loading ? (
           <div className="flex justify-center py-8">
             <Loader2 className="size-8 animate-spin text-primary" />
           </div>
@@ -67,7 +73,12 @@ export default function DepartmentsPage() {
                 key={dept.id}
                 className="mx-4 mb-3 flex items-center justify-between rounded-xl border border-border bg-card p-4 shadow-sm"
               >
-                <Link href={`/departments/${dept.id}`} className="flex-1 pr-3">
+                <Link
+                  href={`/departments/${dept.id}`}
+                  className="flex-1 pr-3"
+                  onPointerEnter={() => setSelected(dept.id)}
+                  onFocus={() => setSelected(dept.id)}
+                >
                   <p className="text-lg font-semibold">{dept.name}</p>
                   {dept.description && (
                     <p className="mt-1 truncate text-sm text-muted-foreground">{dept.description}</p>

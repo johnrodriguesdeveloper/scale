@@ -1,9 +1,9 @@
-import Link from "next/link"
+import { MemberLink as Link } from "@/components/nav/member-link"
 import Image from "next/image"
 import { Calendar, ChevronRight, Clock, MapPin, User } from "lucide-react"
 import { format, parseISO } from "date-fns"
 import { ptBR } from "date-fns/locale"
-import { createClient } from "@/lib/supabase/server"
+import { getAuthenticatedClient } from "@/lib/supabase/server"
 
 function formatScaleDate(dateString: string) {
   try {
@@ -14,39 +14,22 @@ function formatScaleDate(dateString: string) {
 }
 
 export default async function HomePage() {
-  const supabase = await createClient()
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
-
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("full_name, avatar_url")
-    .eq("user_id", user!.id)
-    .single()
+  const { supabase, user } = await getAuthenticatedClient()
+  const today = new Date().toISOString().split("T")[0]
+  const [{ data: profile }, { data: nextScale }] = await Promise.all([
+    supabase.from("profiles").select("full_name, avatar_url").eq("user_id", user.id).single(),
+    supabase
+      .from("rosters")
+      .select("schedule_date, department_functions(name), departments(name), department_members!inner(user_id)")
+      .eq("department_members.user_id", user.id)
+      .gte("schedule_date", today)
+      .order("schedule_date", { ascending: true })
+      .limit(1)
+      .maybeSingle(),
+  ])
 
   const userName = profile?.full_name?.split(" ")[0] || "Membro"
   const avatarUrl = profile?.avatar_url
-
-  const { data: memberRecords } = await supabase
-    .from("department_members")
-    .select("id")
-    .eq("user_id", user!.id)
-
-  const memberIds = (memberRecords ?? []).map((m) => m.id).filter((id): id is string => !!id)
-  const today = new Date().toISOString().split("T")[0]
-
-  const { data: nextScale } = memberIds.length
-    ? await supabase
-        .from("rosters")
-        .select("schedule_date, department_functions(name), departments(name), service_days(name)")
-        .in("member_id", memberIds)
-        .gte("schedule_date", today)
-        .order("schedule_date", { ascending: true })
-        .limit(1)
-        .maybeSingle()
-    : { data: null }
 
   return (
     <div className="pb-10">

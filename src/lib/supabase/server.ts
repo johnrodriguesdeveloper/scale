@@ -1,11 +1,13 @@
 import { createServerClient } from "@supabase/ssr"
 import { cookies } from "next/headers"
+import { redirect } from "next/navigation"
+import { cache } from "react"
 import type { Database } from "@/types/database"
 
-export async function createClient() {
+export const getAuthenticatedClient = cache(async () => {
   const cookieStore = await cookies()
 
-  return createServerClient<Database>(
+  const supabase = createServerClient<Database>(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     {
@@ -25,4 +27,8 @@ export async function createClient() {
       },
     }
   )
-}
+
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) redirect("/login")
+  return { supabase, user }
+})

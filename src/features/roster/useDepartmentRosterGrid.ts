@@ -1,44 +1,20 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
-import {
-  addMonths,
-  eachDayOfInterval,
-  endOfMonth,
-  format,
-  getDay,
-  startOfMonth,
-  subMonths,
-} from "date-fns"
+import { useContext, useEffect, useMemo, useState } from "react"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { addMonths, eachDayOfInterval, endOfMonth, format, getDay, startOfMonth, subMonths } from "date-fns"
+import { TabUser } from "@/components/nav/tab-queries"
+import { serviceDaysQuery } from "@/features/availability/queries"
+import { departmentQuery, functionsQuery, invalidateAssignments, membersQuery, queryStatus } from "@/features/departments/queries"
+import { preloadWhenIdle } from "@/lib/preload"
 import { createClient } from "@/lib/supabase/client"
-import type { DepartmentFunction } from "@/types/department"
-import type { ServiceDay } from "@/types/schedule"
-import type {
-  AvailabilityExceptionEntry,
-  BusyUserEntry,
-  GridColumn,
-  RegularAvailabilityEntry,
-  RosterGridEntry,
-  RosterGridMember,
-} from "@/types/department-roster"
+import type { RosterGridEntry } from "@/types/department-roster"
+import { prefetchRoster, rosterQueries } from "./queries"
 
-export function useDepartmentRosterGrid(departmentId: string | undefined) {
+export function useDepartmentRosterGrid(departmentId: string) {
+  const client = useQueryClient()
   const supabase = createClient()
-
-  const [currentMonth, setCurrentMonth] = useState(startOfMonth(new Date()))
-  const [loading, setLoading] = useState(true)
-
-  const [allServiceDays, setAllServiceDays] = useState<ServiceDay[]>([])
-  const [functions, setFunctions] = useState<DepartmentFunction[]>([])
-  const [members, setMembers] = useState<RosterGridMember[]>([])
-
-  const [gridColumns, setGridColumns] = useState<GridColumn[]>([])
-  const [rosterEntries, setRosterEntries] = useState<RosterGridEntry[]>([])
-
-  const [availabilityExceptions, setAvailabilityExceptions] = useState<AvailabilityExceptionEntry[]>([])
-  const [regularAvailabilities, setRegularAvailabilities] = useState<RegularAvailabilityEntry[]>([])
-  const [busyUsers, setBusyUsers] = useState<BusyUserEntry[]>([])
-
+  const [currentMonth, setCurrentMonth] = useState(() => startOfMonth(new Date()))
   const [showMemberSelect, setShowMemberSelect] = useState(false)
   const [selectedCell, setSelectedCell] = useState<{
     functionId: string
@@ -48,180 +24,81 @@ export function useDepartmentRosterGrid(departmentId: string | undefined) {
     currentRosterId?: string
   } | null>(null)
   const [saving, setSaving] = useState(false)
-
-  const loadStructure = useCallback(async () => {
-    if (!departmentId) return
-
-    const [servicesRes, funcsRes, membersRes] = await Promise.all([
-      supabase.from("service_days").select("*").order("day_of_week"),
-      supabase.from("department_functions").select("*").eq("department_id", departmentId).order("name"),
-      supabase
-        .from("department_members")
-        .select("id, user_id, member_functions(function_id), profiles:user_id(full_name, avatar_url)")
-        .eq("department_id", departmentId),
-    ])
-
-    if (servicesRes.data) setAllServiceDays(servicesRes.data)
-    if (funcsRes.data) setFunctions(funcsRes.data)
-
-    if (membersRes.data) {
-      setMembers(membersRes.data as unknown as RosterGridMember[])
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [departmentId])
-
-  const loadMonthData = useCallback(async () => {
-    if (!departmentId || allServiceDays.length === 0) return
-    setLoading(true)
-
-    try {
-      const start = startOfMonth(currentMonth)
-      const end = endOfMonth(currentMonth)
-      const startStr = format(start, "yyyy-MM-dd")
-      const endStr = format(end, "yyyy-MM-dd")
-
-      const days = eachDayOfInterval({ start, end })
-      const cols: GridColumn[] = []
-      days.forEach((day) => {
-        const dayOfWeek = getDay(day)
-        const servicesForDay = allServiceDays.filter((sd) => sd.day_of_week === dayOfWeek)
-        servicesForDay.forEach((service) => {
-          cols.push({ date: day, dateStr: format(day, "yyyy-MM-dd"), service })
-        })
-      })
-      setGridColumns(cols)
-
-      const { data: rosters } = await supabase
-        .from("rosters")
-        .select(
-          "id, function_id, member_id, service_day_id, schedule_date, department_members:member_id(user_id, profiles:user_id(full_name))"
-        )
-        .eq("department_id", departmentId)
-        .gte("schedule_date", startStr)
-        .lte("schedule_date", endStr)
-
-      if (rosters) {
-        const formattedRosters: RosterGridEntry[] = rosters.map((r) => ({
-          id: r.id,
-          function_id: r.function_id,
-          member_id: r.member_id,
-          service_day_id: r.service_day_id,
-          schedule_date: r.schedule_date,
-          member_name: r.department_members?.profiles?.full_name || "Escalado",
-        }))
-        setRosterEntries(formattedRosters)
-      }
-
-      const { data: exceptions } = await supabase
-        .from("availability_exceptions")
-        .select("user_id, service_day_id, specific_date, is_available")
-        .gte("specific_date", startStr)
-        .lte("specific_date", endStr)
-
-      if (exceptions) setAvailabilityExceptions(exceptions)
-
-      const { data: availabilities } = await supabase
-        .from("availability_routine")
-        .select("user_id, service_day_id, is_available")
-
-      if (availabilities) setRegularAvailabilities(availabilities)
-
-      const { data: conflicts } = await supabase
-        .from("rosters")
-        .select("schedule_date, service_day_id, department_members!inner(user_id)")
-        .gte("schedule_date", startStr)
-        .lte("schedule_date", endStr)
-
-      if (conflicts) {
-        setBusyUsers(
-          conflicts.map((c) => ({
-            user_id: c.department_members?.user_id,
-            service_day_id: c.service_day_id,
-            schedule_date: c.schedule_date,
-          }))
-        )
-      }
-    } finally {
-      setLoading(false)
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [departmentId, currentMonth, allServiceDays])
+  const details = useQuery(departmentQuery(departmentId, useContext(TabUser)))
+  const canManage = !!details.data?.canManage
+  const members = useQuery({ ...membersQuery(departmentId), enabled: canManage })
+  const functions = useQuery({ ...functionsQuery(departmentId), enabled: canManage })
+  const services = useQuery({ ...serviceDaysQuery, enabled: canManage })
+  const ids = useMemo(() => members.data?.map((m) => m.user_id) ?? [], [members.data])
+  const queries = useMemo(() => rosterQueries(departmentId, currentMonth, ids), [departmentId, currentMonth, ids])
+  const enabled = !!members.data && canManage
+  const routine = useQuery({ ...queries.routine, enabled })
+  const exceptions = useQuery({ ...queries.exceptions, enabled })
+  const assignments = useQuery({ ...queries.assignments, enabled })
+  const { failed, loading, retry } = queryStatus(details, functions, members, services, routine, exceptions, assignments)
 
   useEffect(() => {
-    loadStructure()
-  }, [loadStructure])
+    if (!enabled || loading || failed) return
+    return preloadWhenIdle(() => prefetchRoster(client, departmentId, addMonths(currentMonth, 1), ids))
+  }, [client, currentMonth, departmentId, enabled, failed, ids, loading])
 
-  useEffect(() => {
-    loadMonthData()
-  }, [loadMonthData])
+  const gridColumns = useMemo(() => {
+    const days = eachDayOfInterval({ start: currentMonth, end: endOfMonth(currentMonth) })
+    return days.flatMap((date) => (services.data ?? [])
+      .filter((service) => service.day_of_week === getDay(date))
+      .map((service) => ({ date, dateStr: format(date, "yyyy-MM-dd"), service })))
+  }, [currentMonth, services.data])
 
-  const prevMonth = () => setCurrentMonth(subMonths(currentMonth, 1))
-  const nextMonth = () => setCurrentMonth(addMonths(currentMonth, 1))
+  const rosterByCell = useMemo(() => {
+    const names = new Map(members.data?.map((m) => [m.id, m.profiles?.full_name]))
+    const cells = new Map<string, RosterGridEntry>()
+    for (const entry of assignments.data?.entries ?? []) {
+      const key = `${entry.function_id}:${entry.schedule_date}:${entry.service_day_id}`
+      if (!cells.has(key)) cells.set(key, { ...entry, member_name: names.get(entry.member_id ?? "") || "Escalado" })
+    }
+    return cells
+  }, [assignments.data, members.data])
 
-  const getRosterInCell = (functionId: string, dateStr: string, serviceId: string) => {
-    return rosterEntries.find(
-      (e) => e.function_id === functionId && e.schedule_date === dateStr && e.service_day_id === serviceId
-    )
-  }
+  const getRosterInCell = (functionId: string, dateStr: string, serviceId: string) =>
+    rosterByCell.get(`${functionId}:${dateStr}:${serviceId}`)
 
   const getFilteredMembers = () => {
-    if (!selectedCell) return []
-    const dateStr = format(selectedCell.date, "yyyy-MM-dd")
-
-    return members.filter((member) => {
-      const hasFunction = member.member_functions?.some(
-        (mf) => mf.function_id === selectedCell.functionId
-      )
-
-      const isUnavailable = (() => {
-        const exception = availabilityExceptions.find(
-          (e) =>
-            e.user_id === member.user_id &&
-            e.specific_date?.startsWith(dateStr) &&
-            (!e.service_day_id || e.service_day_id === selectedCell.serviceId)
-        )
-
-        if (exception) return !exception.is_available
-
-        const regular = regularAvailabilities.find(
-          (a) => a.user_id === member.user_id && a.service_day_id === selectedCell.serviceId
-        )
-
-        if (regular) return !regular.is_available
-
-        return false
-      })()
-
-      const isBusy = busyUsers.some(
-        (b) =>
-          b.user_id === member.user_id &&
-          b.schedule_date?.startsWith(dateStr) &&
-          b.service_day_id === selectedCell.serviceId
-      )
-
-      return hasFunction && !isUnavailable && !isBusy
-    })
+    if (!showMemberSelect || !selectedCell || !enabled || loading || failed) return []
+    const { date, serviceId, functionId } = selectedCell
+    const dateStr = format(date, "yyyy-MM-dd")
+    const busy = new Set(assignments.data?.conflicts
+      .filter((row) => row.schedule_date.startsWith(dateStr) && row.service_day_id === serviceId)
+      .map((row) => row.department_members?.user_id))
+    const available = new Map<string, boolean>()
+    for (const row of exceptions.data ?? []) {
+      if (!available.has(row.user_id) && row.specific_date.startsWith(dateStr) && (!row.service_day_id || row.service_day_id === serviceId)) {
+        available.set(row.user_id, !!row.is_available)
+      }
+    }
+    for (const row of routine.data ?? []) {
+      if (!available.has(row.user_id) && row.service_day_id === serviceId) available.set(row.user_id, !!row.is_available)
+    }
+    return (members.data ?? []).filter((m) => !busy.has(m.user_id) && available.get(m.user_id) !== false &&
+      m.member_functions.some((mf) => mf.function_id === functionId))
   }
 
   const handleAddMember = async (memberDbId: string) => {
-    if (!selectedCell || !departmentId) return
+    if (!selectedCell || !enabled) return
     setSaving(true)
     try {
-      if (selectedCell.currentRosterId) {
-        await supabase.from("rosters").delete().eq("id", selectedCell.currentRosterId)
-      }
-
-      const { error } = await supabase.from("rosters").insert({
-        department_id: departmentId,
-        function_id: selectedCell.functionId,
-        member_id: memberDbId,
-        service_day_id: selectedCell.serviceId,
-        schedule_date: format(selectedCell.date, "yyyy-MM-dd"),
-      })
-
+      const rows = supabase.from("rosters")
+      const { error } = selectedCell.currentRosterId
+        ? await rows.update({ member_id: memberDbId }).eq("id", selectedCell.currentRosterId).eq("department_id", departmentId).select("id").single()
+        : await rows.insert({
+            department_id: departmentId,
+            function_id: selectedCell.functionId,
+            member_id: memberDbId,
+            service_day_id: selectedCell.serviceId,
+            schedule_date: format(selectedCell.date, "yyyy-MM-dd"),
+          })
       if (error) throw error
       setShowMemberSelect(false)
-      await loadMonthData()
+      await invalidateAssignments(client, format(selectedCell.date, "yyyy-MM"))
     } catch (err) {
       window.alert(err instanceof Error ? err.message : "Erro ao escalar membro.")
     } finally {
@@ -230,12 +107,13 @@ export function useDepartmentRosterGrid(departmentId: string | undefined) {
   }
 
   const handleRemoveDirectly = async (rosterId: string) => {
+    if (!enabled) return
     setSaving(true)
     try {
-      const { error } = await supabase.from("rosters").delete().eq("id", rosterId)
+      const { error } = await supabase.from("rosters").delete().eq("id", rosterId).eq("department_id", departmentId)
       if (error) throw error
       setShowMemberSelect(false)
-      await loadMonthData()
+      await invalidateAssignments(client, format(currentMonth, "yyyy-MM"))
     } catch (err) {
       window.alert(err instanceof Error ? err.message : "Erro ao remover da escala.")
     } finally {
@@ -244,17 +122,21 @@ export function useDepartmentRosterGrid(departmentId: string | undefined) {
   }
 
   return {
+    departmentName: details.data?.department.name,
+    denied: !!details.data && !details.data.canManage,
+    failed,
+    retry,
     currentMonth,
     loading,
     gridColumns,
-    functions,
+    functions: functions.data ?? [],
     showMemberSelect,
     setShowMemberSelect,
     selectedCell,
     setSelectedCell,
     saving,
-    prevMonth,
-    nextMonth,
+    prevMonth: () => setCurrentMonth((month) => subMonths(month, 1)),
+    nextMonth: () => setCurrentMonth((month) => addMonths(month, 1)),
     getRosterInCell,
     getFilteredMembers,
     handleAddMember,

@@ -1,12 +1,11 @@
 "use client"
 
+import { QueryError } from "@/components/query-error"
 import { use, useState } from "react"
 import { useRouter } from "next/navigation"
 import { ArrowLeft, Loader2, Plus, ShieldCheck, Trash } from "lucide-react"
 import { useMemberList } from "@/features/departments/useMemberList"
-import { ConfirmModal } from "@/components/ConfirmModal"
-import { AddMemberModal } from "@/features/departments/AddMemberModal"
-import type { DepartmentMember } from "@/types/department"
+import { AddMemberModal, ConfirmModal } from "@/components/on-demand-modals"
 
 export default function MemberListPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params)
@@ -16,10 +15,10 @@ export default function MemberListPage({ params }: { params: Promise<{ id: strin
     members,
     departmentLeaders,
     loading,
+    failed,
+    retry,
     canEdit,
-    availableProfiles,
     availableFunctions,
-    loadAvailableProfiles,
     addMember,
     addFunctionsToMember,
     removeMember,
@@ -65,9 +64,8 @@ export default function MemberListPage({ params }: { params: Promise<{ id: strin
     }
   }
 
-  const handleOpenAddMember = async () => {
+  const handleOpenAddMember = () => {
     setModalMode("add_member")
-    await loadAvailableProfiles()
     setShowAddModal(true)
   }
 
@@ -95,6 +93,7 @@ export default function MemberListPage({ params }: { params: Promise<{ id: strin
     )
   }
 
+  if (failed) return <QueryError retry={retry} />
   if (loading) {
     return (
       <div className="flex min-h-full items-center justify-center">
@@ -119,8 +118,8 @@ export default function MemberListPage({ params }: { params: Promise<{ id: strin
         {members.length === 0 && (
           <p className="mt-10 text-center text-muted-foreground">Nenhum membro.</p>
         )}
-        {members.map((member: DepartmentMember) => {
-          const functionsList = member.member_functions?.map((mf) => mf.department_functions) || []
+        {members.map((member) => {
+          const functionsList = member.member_functions.map((mf) => mf.department_functions)
           const hasMoreFunctions = functionsList.length < availableFunctions.length
           const isLeader = departmentLeaders.includes(member.user_id)
 
@@ -133,7 +132,7 @@ export default function MemberListPage({ params }: { params: Promise<{ id: strin
                 <div className="flex flex-1 items-center gap-3">
                   <div className="flex size-10 items-center justify-center rounded-full bg-primary/10">
                     <span className="font-bold text-primary">
-                      {member.profiles.full_name?.charAt(0).toUpperCase()}
+                      {member.profiles?.full_name?.charAt(0).toUpperCase()}
                     </span>
                   </div>
                   <div>
@@ -193,7 +192,7 @@ export default function MemberListPage({ params }: { params: Promise<{ id: strin
       <AddMemberModal
         visible={showAddModal}
         mode={modalMode}
-        availableProfiles={availableProfiles}
+        departmentId={id}
         availableFunctions={
           modalMode === "add_function" && selectedMemberId
             ? availableFunctions.filter(

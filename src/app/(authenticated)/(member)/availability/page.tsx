@@ -17,7 +17,10 @@ export default function AvailabilityPage() {
     availability,
     expandedCalendar,
     loading,
+    error,
+    refetch,
     saving,
+    isSaving,
     isAtMinDate,
     dayOfMonth,
     handlePrevMonth,
@@ -25,6 +28,17 @@ export default function AvailabilityPage() {
     handleToggleException,
     handleToggleRoutine,
   } = useAvailability()
+
+  if (error) {
+    return (
+      <div className="flex min-h-full flex-col items-center justify-center gap-4 p-4">
+        <p>Não foi possível carregar a disponibilidade.</p>
+        <button onClick={() => void refetch()} className="text-primary">
+          Tentar novamente
+        </button>
+      </div>
+    )
+  }
 
   if (loading) {
     return (
@@ -81,7 +95,11 @@ export default function AvailabilityPage() {
                   <p className="text-base font-bold">{fullDayNames[day.day_of_week]}</p>
                   <p className="text-sm text-muted-foreground">{day.name}</p>
                 </div>
-                <Switch checked={isOn} onCheckedChange={(val) => handleToggleRoutine(day.id, val)} />
+                <Switch
+                  checked={isOn}
+                  disabled={isSaving}
+                  onCheckedChange={(val) => handleToggleRoutine(day.id, val)}
+                />
               </div>
             )
           })}
@@ -148,6 +166,7 @@ export default function AvailabilityPage() {
               ) : (
                 <Switch
                   checked={item.isAvailable}
+                  disabled={isSaving}
                   onCheckedChange={(val) => handleToggleException(item, val)}
                 />
               )}

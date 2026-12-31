@@ -1,34 +1,23 @@
 "use client"
 
-import { use, useEffect, useState } from "react"
+import { use } from "react"
 import { useRouter } from "next/navigation"
 import { ArrowLeft, ChevronLeft, ChevronRight, Filter, Loader2, Trash2 } from "lucide-react"
 import { format } from "date-fns"
 import { ptBR } from "date-fns/locale"
-import { createClient } from "@/lib/supabase/client"
+import { QueryError } from "@/components/query-error"
 import { useDepartmentRosterGrid } from "@/features/roster/useDepartmentRosterGrid"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 
 export default function DepartmentRosterPage({ params }: { params: Promise<{ id: string }> }) {
   const { id: departmentId } = use(params)
   const router = useRouter()
-  const supabase = createClient()
-
-  const [departmentName, setDepartmentName] = useState("")
-
-  useEffect(() => {
-    supabase
-      .from("departments")
-      .select("name")
-      .eq("id", departmentId)
-      .single()
-      .then(({ data }) => {
-        if (data) setDepartmentName(data.name)
-      })
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [departmentId])
 
   const {
+    departmentName,
+    denied,
+    failed,
+    retry,
     currentMonth,
     loading,
     gridColumns,
@@ -78,7 +67,11 @@ export default function DepartmentRosterPage({ params }: { params: Promise<{ id:
       </div>
 
       <div className="p-4">
-        {loading ? (
+        {denied ? (
+          <p className="py-8 text-center">Você não tem permissão para gerenciar esta escala.</p>
+        ) : failed ? (
+          <QueryError retry={retry} />
+        ) : loading ? (
           <div className="flex justify-center py-20">
             <Loader2 className="size-8 animate-spin text-primary" />
           </div>

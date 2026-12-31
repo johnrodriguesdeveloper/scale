@@ -1,100 +1,63 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useContext, useEffect, useState } from "react"
+import { useRouter } from "next/navigation"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { departmentsQuery, TabUser } from "@/components/nav/tab-queries"
 import { createClient } from "@/lib/supabase/client"
-import type { Department } from "@/types/department"
+import { preloadWhenIdle } from "@/lib/preload"
+import { departmentQuery, functionsQuery, hierarchyQuery, membersQuery, invalidateAssignments } from "./queries"
 
 export function useDepartments() {
-  const supabase = createClient()
-
-  const [departments, setDepartments] = useState<Department[]>([])
-  const [isLeader, setIsLeader] = useState<Record<string, boolean>>({})
-  const [isAdmin, setIsAdmin] = useState(false)
-  const [isMaster, setIsMaster] = useState(false)
-  const [loading, setLoading] = useState(true)
-
-  const fetchDepartments = useCallback(async () => {
-    setLoading(true)
-    try {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser()
-      if (!user) return
-
-      const { data: profile } = await supabase
-        .from("profiles")
-        .select("organization_id, org_role")
-        .eq("user_id", user.id)
-        .single()
-
-      if (profile) {
-        const masterStatus = profile.org_role === "master"
-        const adminStatus = profile.org_role === "admin" || masterStatus
-
-        setIsMaster(masterStatus)
-        setIsAdmin(adminStatus)
-
-        let deptsData: Department[] = []
-
-        if (adminStatus) {
-          const { data } = await supabase
-            .from("departments")
-            .select("id, name, description")
-            .eq("organization_id", profile.organization_id!)
-            .is("parent_id", null)
-            .order("priority_order", { ascending: false })
-          deptsData = data || []
-        } else {
-          const { data } = await supabase
-            .from("departments")
-            .select("id, name, description, department_members!inner(user_id)")
-            .eq("department_members.user_id", user.id)
-            .order("name")
-          deptsData = data || []
-        }
-
-        setDepartments(deptsData)
-
-        const { data: deptMembers } = await supabase
-          .from("department_members")
-          .select("department_id")
-          .eq("user_id", user.id)
-          .eq("dept_role", "leader")
-
-        if (deptMembers) {
-          const leaderMap: Record<string, boolean> = {}
-          deptMembers.forEach((dm) => {
-            leaderMap[dm.department_id] = true
-          })
-          setIsLeader(leaderMap)
-        }
-      }
-    } finally {
-      setLoading(false)
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  const client = useQueryClient()
+  const router = useRouter()
+  const userId = useContext(TabUser)
+  const query = departmentsQuery(userId)
+  const { data, isPending, isLoadingError, refetch } = useQuery(query)
+  const [selected, setSelected] = useState<string>()
+  const target = data?.departments.find((d) => d.id === selected)?.id ?? data?.departments[0]?.id
 
   useEffect(() => {
-    fetchDepartments()
-  }, [fetchDepartments])
+    if (!target) return
+    const timer = setTimeout(() => {
+      cancel = preloadWhenIdle(async () => {
+        router.prefetch(`/departments/${target}`)
+        await Promise.all([
+          client.prefetchQuery(departmentQuery(target, userId)),
+          client.prefetchQuery(functionsQuery(target)),
+          client.prefetchQuery(hierarchyQuery(target)),
+          client.prefetchQuery(membersQuery(target)),
+        ])
+      })
+    }, selected ? 120 : 350)
+    let cancel: (() => void) | undefined
+    return () => {
+      clearTimeout(timer)
+      cancel?.()
+    }
+  }, [client, target, selected, router, userId])
 
   const deleteDepartment = async (departmentId: string) => {
-    const { error } = await supabase.from("departments").delete().eq("id", departmentId)
+    const { error } = await createClient().from("departments").delete().eq("id", departmentId)
+    if (error) throw new Error("Verifique se há membros ou escalas vinculadas antes de excluir.")
 
-    if (error) {
-      throw new Error("Verifique se há membros ou escalas vinculadas antes de excluir.")
-    }
-
-    setDepartments((prev) => prev.filter((d) => d.id !== departmentId))
+    client.setQueryData(query.queryKey, (prev) => prev && ({
+      ...prev,
+      departments: prev.departments.filter((d) => d.id !== departmentId),
+    }))
+    client.removeQueries({ queryKey: ["department", departmentId] })
+    await invalidateAssignments(client)
   }
 
   return {
-    departments,
-    loading,
-    isAdmin,
-    isMaster,
-    isLeader,
+    departments: data?.departments ?? [],
+    loading: isPending,
+    isLoadingError,
+    refetch,
+    isAdmin: data?.isAdmin,
+    isMaster: data?.isMaster,
+    isLeader: data?.isLeader ?? {},
+    setSelected,
     deleteDepartment,
   }
 }

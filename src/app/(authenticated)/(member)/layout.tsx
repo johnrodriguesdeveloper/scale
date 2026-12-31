@@ -1,29 +1,22 @@
 import { redirect } from "next/navigation"
-import { createClient } from "@/lib/supabase/server"
+import { getAuthenticatedClient } from "@/lib/supabase/server"
+import { MemberQueries } from "@/components/nav/member-queries"
 
 export default async function MemberLayout({
   children,
 }: {
   children: React.ReactNode
 }) {
-  const supabase = await createClient()
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
-
-  if (!user) {
-    redirect("/login")
-  }
-
-  const { count } = await supabase
+  const { supabase, user } = await getAuthenticatedClient()
+  const { data } = await supabase
     .from("department_members")
-    .select("id", { count: "exact", head: true })
+    .select("id")
     .eq("user_id", user.id)
+    .limit(1)
 
-  if (!count) {
+  if (!data?.length) {
     redirect("/onboarding")
   }
 
-  return <>{children}</>
+  return <MemberQueries key={user.id} userId={user.id}>{children}</MemberQueries>
 }

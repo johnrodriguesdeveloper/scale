@@ -1,20 +1,24 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useContext, useState } from "react"
+import { accessQuery, TabUser } from "@/components/nav/tab-queries"
 import { useRouter } from "next/navigation"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { createClient } from "@/lib/supabase/client"
 import type { FeedbackModalProps } from "@/types/ui"
 
 export function useCreateDepartment() {
   const router = useRouter()
+  const client = useQueryClient()
   const supabase = createClient()
 
   const [name, setName] = useState("")
   const [priority, setPriority] = useState("")
   const [deadlineDay, setDeadlineDay] = useState("")
-  const [organizationId, setOrganizationId] = useState<string | null>(null)
+  const { data: profile } = useQuery(accessQuery(useContext(TabUser)))
+  const organizationId = profile?.organization_id
   const [loading, setLoading] = useState(false)
-  const [isMaster, setIsMaster] = useState(false)
+  const isMaster = profile?.org_role === "master"
 
   const [modalConfig, setModalConfig] = useState<Omit<FeedbackModalProps, "onClose">>({
     visible: false,
@@ -22,28 +26,6 @@ export function useCreateDepartment() {
     title: "",
     message: "",
   })
-
-  useEffect(() => {
-    async function loadUserData() {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser()
-      if (!user) return
-
-      const { data: profile } = await supabase
-        .from("profiles")
-        .select("organization_id, org_role")
-        .eq("user_id", user.id)
-        .single()
-
-      if (profile) {
-        setOrganizationId(profile.organization_id)
-        setIsMaster(profile.org_role === "master")
-      }
-    }
-    loadUserData()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
 
   const showModal = (type: "success" | "error", title: string, message: string) => {
     setModalConfig({ visible: true, type, title, message })
@@ -83,6 +65,7 @@ export function useCreateDepartment() {
       })
 
       if (error) throw error
+      await client.invalidateQueries({ queryKey: ["departments"] })
       showModal("success", "Sucesso!", "Departamento criado com sucesso.")
     } catch (error) {
       showModal(

@@ -4,6 +4,7 @@ import { QueryError } from "@/components/query-error"
 import { use, useState } from "react"
 import { useRouter } from "next/navigation"
 import { ArrowLeft, Loader2, Plus, ShieldCheck, Trash } from "lucide-react"
+import { JoinRequests } from "@/features/departments/JoinRequests"
 import { useMemberList } from "@/features/departments/useMemberList"
 import { AddMemberModal, ConfirmModal } from "@/components/on-demand-modals"
 
@@ -115,6 +116,7 @@ export default function MemberListPage({ params }: { params: Promise<{ id: strin
       </div>
 
       <div className="flex flex-col gap-3 py-4">
+        <JoinRequests departmentId={id} functions={availableFunctions} />
         {members.length === 0 && (
           <p className="mt-10 text-center text-muted-foreground">Nenhum membro.</p>
         )}

@@ -1,6 +1,6 @@
 import { MemberLink as Link } from "@/components/nav/member-link"
 import Image from "next/image"
-import { Calendar, ChevronRight, Clock, MapPin, User } from "lucide-react"
+import { Calendar, ChevronRight, Clock, MapPin, User, UserPlus } from "lucide-react"
 import { format, parseISO } from "date-fns"
 import { ptBR } from "date-fns/locale"
 import { getAuthenticatedClient } from "@/lib/supabase/server"
@@ -16,7 +16,7 @@ function formatScaleDate(dateString: string) {
 export default async function HomePage() {
   const { supabase, user } = await getAuthenticatedClient()
   const today = new Date().toISOString().split("T")[0]
-  const [{ data: profile }, { data: nextScale }] = await Promise.all([
+  const [{ data: profile }, { data: nextScale }, { data: requests }] = await Promise.all([
     supabase.from("profiles").select("full_name, avatar_url").eq("user_id", user.id).single(),
     supabase
       .from("rosters")
@@ -26,7 +26,13 @@ export default async function HomePage() {
       .order("schedule_date", { ascending: true })
       .limit(1)
       .maybeSingle(),
+    // Leaders and admins only see requests they can answer.
+    supabase.from("department_join_requests").select("department_id, departments(name)").neq("user_id", user.id),
   ])
+  const pending = new Map<string, { name?: string; count: number }>()
+  for (const { department_id, departments } of requests ?? []) {
+    pending.set(department_id, { name: departments?.name, count: (pending.get(department_id)?.count ?? 0) + 1 })
+  }
 
   const userName = profile?.full_name?.split(" ")[0] || "Membro"
   const avatarUrl = profile?.avatar_url
@@ -57,6 +63,20 @@ export default async function HomePage() {
       </div>
 
       <div className="flex flex-col gap-4 px-6">
+        {[...pending].map(([id, { name, count }]) => (
+          <Link
+            key={id}
+            href={`/departments/${id}/members`}
+            className="flex items-center rounded-3xl border border-warning/30 bg-warning/10 p-5 shadow-sm"
+          >
+            <UserPlus className="mr-4 size-6 shrink-0 text-warning" />
+            <div className="flex-1">
+              <p className="font-bold">{count === 1 ? "1 pedido de entrada" : `${count} pedidos de entrada`}</p>
+              <p className="text-sm text-muted-foreground">{name}</p>
+            </div>
+            <ChevronRight className="size-5 text-muted-foreground" />
+          </Link>
+        ))}
         <Link
           href="/my-scales"
           className="flex items-center rounded-3xl border border-border bg-card p-5 shadow-sm transition-colors hover:bg-muted/50"

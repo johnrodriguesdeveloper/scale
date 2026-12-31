@@ -3,6 +3,7 @@
 import { useContext, useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { accessQuery, TabUser } from "@/components/nav/tab-queries"
+import { fetchContacts } from "@/lib/contacts"
 import { createClient } from "@/lib/supabase/client"
 import type { DepartmentLeader } from "@/types/department-leaders"
 import { useProfileSearch } from "./useProfileSearch"
@@ -19,11 +20,15 @@ export function useDepartmentLeaders(departmentId: string) {
     queryFn: async () => {
       const { data } = await supabase
         .from("department_leaders")
-        .select("id, user_id, profiles:user_id(id, full_name, email, avatar_url)")
+        .select("id, user_id, profiles:user_id(id, full_name, avatar_url)")
         .eq("department_id", departmentId)
         .order("created_at", { ascending: false })
         .throwOnError()
-      return data as DepartmentLeader[]
+      const contacts = await fetchContacts(data.map((leader) => leader.user_id))
+      return data.map((leader) => ({
+        ...leader,
+        profiles: { ...leader.profiles, email: contacts.get(leader.user_id)?.email },
+      })) as DepartmentLeader[]
     },
   })
   const refreshLeadership = () => Promise.all([

@@ -7,6 +7,7 @@ import { ptBR } from "date-fns/locale"
 import { QueryError } from "@/components/query-error"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
+import { fetchContacts } from "@/lib/contacts"
 import { createClient } from "@/lib/supabase/client"
 import type { Scale } from "@/types/my-scales"
 
@@ -24,17 +25,18 @@ export function TeamModal({ visible, scale, onClose }: { visible: boolean; scale
       const { department_id, schedule_date, service_day_id } = scale!
       const request = createClient()
         .from("rosters")
-        .select("id, department_functions(name), department_members(profiles(full_name, phone))")
+        .select("id, department_functions(name), department_members(user_id, profiles(full_name))")
         .eq("department_id", department_id)
         .eq("schedule_date", schedule_date)
       const { data } = await (service_day_id
         ? request.eq("service_day_id", service_day_id)
         : request.is("service_day_id", null)).throwOnError()
+      const contacts = await fetchContacts(data.flatMap((item) => item.department_members?.user_id ?? []))
       return data.map((item) => ({
         id: item.id,
         role: item.department_functions?.name || "Sem função",
         name: item.department_members?.profiles?.full_name || "Usuário",
-        phone: item.department_members?.profiles?.phone,
+        phone: contacts.get(item.department_members?.user_id ?? "")?.phone,
       })).sort((a, b) => a.role.localeCompare(b.role))
     },
   })

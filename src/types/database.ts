@@ -174,6 +174,42 @@ export type Database = {
           },
         ]
       }
+      department_join_requests: {
+        Row: {
+          created_at: string
+          department_id: string
+          function_ids: string[]
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          department_id: string
+          function_ids?: string[]
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          department_id?: string
+          function_ids?: string[]
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "department_join_requests_department_id_fkey"
+            columns: ["department_id"]
+            isOneToOne: false
+            referencedRelation: "departments"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "department_join_requests_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: true
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       department_leaders: {
         Row: {
           created_at: string | null
@@ -581,6 +617,10 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      approve_join_request: {
+        Args: { p_department_id: string; p_user_id: string }
+        Returns: undefined
+      }
       get_available_members_by_function: {
         Args: {
           p_date: string
@@ -600,6 +640,15 @@ export type Database = {
       }
       is_admin: { Args: never; Returns: boolean }
       is_master: { Args: never; Returns: boolean }
+      profile_contacts: {
+        Args: { p_user_ids: string[] }
+        Returns: {
+          birth_date: string | null
+          email: string | null
+          id: string
+          phone: string | null
+        }[]
+      }
     }
     Enums: {
       [_ in never]: never

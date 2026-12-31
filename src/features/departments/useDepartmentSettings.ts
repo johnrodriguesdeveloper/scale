@@ -3,6 +3,7 @@
 import { useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { functionsQuery, invalidateAssignments } from "./queries"
+import { fetchContacts } from "@/lib/contacts"
 import { createClient } from "@/lib/supabase/client"
 import { createFunction, deleteFunction } from "./functionActions"
 import type { DepartmentMemberSetting } from "@/types/department-settings"
@@ -18,10 +19,14 @@ export function useDepartmentSettings(departmentId: string) {
     queryFn: async () => {
       const { data } = await supabase
         .from("department_members")
-        .select("id, user_id, profiles!inner(id, full_name, email), member_functions(function_id, department_functions(id, name))")
+        .select("id, user_id, profiles!inner(id, full_name), member_functions(function_id, department_functions(id, name))")
         .eq("department_id", departmentId)
         .throwOnError()
-      return data as DepartmentMemberSetting[]
+      const contacts = await fetchContacts(data.map((member) => member.user_id))
+      return data.map((member) => ({
+        ...member,
+        profiles: { ...member.profiles, email: contacts.get(member.user_id)?.email },
+      })) as DepartmentMemberSetting[]
     },
   })
   const [newFunctionName, setNewFunctionName] = useState("")

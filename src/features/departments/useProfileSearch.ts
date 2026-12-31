@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 import { useInfiniteQuery } from "@tanstack/react-query"
+import { fetchContacts } from "@/lib/contacts"
 import { createClient } from "@/lib/supabase/client"
 
 export function useProfileSearch(departmentId: string, role: "member" | "leader", enabled: boolean, organizationId?: string | null) {
@@ -23,14 +24,16 @@ export function useProfileSearch(departmentId: string, role: "member" | "leader"
       // Exclude existing assignments before pagination, including on large teams.
       const relation = leader ? "department_leaders" : "department_members"
       let request = createClient().from("profiles")
-        .select(`id, full_name, email, ${relation}()`)
+        .select(`id, full_name, ${relation}()`)
         .eq(`${relation}.department_id`, departmentId)
         .is(relation, null)
       if (leader) request = request.eq("organization_id", organizationId!).neq("org_role", "master")
       if (term) request = request.ilike("full_name", `%${term.replace(/[\\%_]/g, "\\$&")}%`)
       const { data } = await request.order("full_name").order("id")
         .range(pageParam, pageParam + size).abortSignal(signal).throwOnError()
-      return { rows: data.slice(0, size), next: data.length > size ? pageParam + size : undefined }
+      const rows = data.slice(0, size)
+      const contacts = await fetchContacts(rows.map((row) => row.id))
+      return { rows: rows.map((row) => ({ ...row, email: contacts.get(row.id)?.email })), next: data.length > size ? pageParam + size : undefined }
     },
     getNextPageParam: (page) => page.next,
   })

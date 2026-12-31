@@ -4,6 +4,7 @@ import { useContext, useEffect, useState } from "react"
 import { TabUser } from "@/components/nav/tab-queries"
 import { useRouter } from "next/navigation"
 import { useQueryClient } from "@tanstack/react-query"
+import { fetchContacts } from "@/lib/contacts"
 import { createClient } from "@/lib/supabase/client"
 import type { FeedbackModalProps } from "@/types/ui"
 import type { UserProfile } from "@/types/profile"
@@ -31,12 +32,17 @@ export function useProfile() {
 
   useEffect(() => {
     const controller = new AbortController()
-    supabase.from("profiles")
-      .select("full_name, avatar_url, phone, birth_date")
-      .eq("user_id", userId)
-      .abortSignal(controller.signal)
-      .single()
-      .then(({ data }) => {
+    Promise.all([
+      supabase.from("profiles").select("full_name, avatar_url").eq("user_id", userId)
+        .abortSignal(controller.signal).single().throwOnError(),
+      fetchContacts([userId]),
+    ])
+      .then(([{ data: names }, contacts]) => ({
+        ...names,
+        phone: contacts.get(userId)?.phone ?? null,
+        birth_date: contacts.get(userId)?.birth_date ?? null,
+      }), () => null)
+      .then((data) => {
         if (controller.signal.aborted) return
         setLoading(false)
         if (!data) return
